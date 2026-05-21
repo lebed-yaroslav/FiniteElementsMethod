@@ -655,13 +655,6 @@ public class MainWindowViewModel : ViewModelBase
         var timePoints = request.TimePoints;
 
         var timeLayers = new List<TimeLayerSolution>(timePoints.Length);
-        var initialValues = new double[mesh.VertexCount];
-        for (int i = 0; i < mesh.VertexCount; i++)
-            initialValues[i] = EvaluateBoundary(request.BoundaryFunction, mesh[i], timePoints[0]);
-        timeLayers.Add(new TimeLayerSolution(
-            timePoints[0],
-            new StationarySolution<Vector2D, Vector1D>(mesh, initialValues)
-        ));
 
         StationarySolution<Vector2D, Vector1D>? last = null;
         var layerIndex = 1;
@@ -677,6 +670,23 @@ public class MainWindowViewModel : ViewModelBase
 
         if (last is null)
             throw new InvalidOperationException("Расчет не вернул временных слоев");
+
+        // Нулевой слой (начальное условие) строим после расчета, когда нумерация DOF
+        // на сетке финализирована солвером. Используем тот же метод проекции, что и солвер,
+        // чтобы получить полноразмерный вектор коэффициентов с корректной индексацией.
+        var initialAssembler = new Model.Fem.Assembly.Assembler<Vector2D, Vector1D, MatrixOperations.Ops2X2>(
+            mesh, dofInfo, CsrMatrix.Factory,
+            NumericIntegrator<Vector2D, Vector1D, MatrixOperations.Ops2X2>.Instance);
+        var initialValues = new double[dofInfo.TotalDofCount];
+        initialAssembler.CalculateInitialCondition(
+            problem.InitialCondition,
+            CreateAlgebraicSolver(request),
+            initialValues,
+            new ISolver.Params(request.Tolerance, 10_000));
+        timeLayers.Insert(0, new TimeLayerSolution(
+            timePoints[0],
+            new StationarySolution<Vector2D, Vector1D>(mesh, initialValues)
+        ));
 
         var minX = double.PositiveInfinity;
         var maxX = double.NegativeInfinity;
