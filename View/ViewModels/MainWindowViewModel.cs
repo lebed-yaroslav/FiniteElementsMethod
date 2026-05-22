@@ -454,9 +454,29 @@ public class MainWindowViewModel : ViewModelBase
         ExportToPngCommand = ReactiveCommand.Create(() => { StatusMessage = "Экспорт PNG пока не реализован"; });
         PickMeshFileCommand = ReactiveCommand.CreateFromTask(PickMeshFileAsync);
         ResetWorkspaceCommand = ReactiveCommand.CreateFromTask(ResetWorkspaceAsync);
-        AddNewTimeSection_Button = ReactiveCommand.Create(() => TimeSections.Add(new TimeSection()));
+        AddNewTimeSection_Button = ReactiveCommand.Create(AddNewTimeSection);
         ApplyImplementedHandlers();
         AppendLog("Готово к работе.");
+    }
+
+    private void AddNewTimeSection()
+    {
+        int NumberOfTimeSections = TimeSections.Count();
+        if (NumberOfTimeSections == 0) TimeSections.Add(new TimeSection());
+        else
+        {
+            string oldEnd_string = TimeSections[NumberOfTimeSections - 1].TimeEnd;
+            double oldEnd = ParseDouble(oldEnd_string, nameof(oldEnd_string));
+            string newStart = Convert.ToString(oldEnd);
+            string newEnd = Convert.ToString(oldEnd + 1.75);
+            TimeSections.Add(
+                new TimeSection{
+                TimeStart = newStart,
+                TimeEnd = newEnd,
+                TimeStep = "0.5",
+                TimeLayerCount = "4"
+            });
+        }
     }
 
     private void ApplyImplementedHandlers()
@@ -759,7 +779,7 @@ public class MainWindowViewModel : ViewModelBase
             currPosition += count;
         }
 
-        return timePoints.ToArray();
+        return timePoints.Distinct().ToArray();
     }
 
 
