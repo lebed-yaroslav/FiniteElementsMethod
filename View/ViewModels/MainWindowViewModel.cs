@@ -14,8 +14,10 @@ using Model.Fem.Elements;
 using Model.Fem.Integrator;
 using Model.Fem.Mesh;
 using Model.Fem.Problem;
+using Model.Fem.Splines;
 using ReactiveUI;
 using Telma;
+using App.Visualization;
 
 namespace App.ViewModels;
 
@@ -270,6 +272,71 @@ public class MainWindowViewModel : ViewModelBase
         private set => this.RaiseAndSetIfChanged(ref _resultRevision, value);
     }
 
+    private FieldFrame? _fieldFrame;
+    /// <summary>Готовый к отрисовке кадр поля текущего слоя (вход для FieldView).</summary>
+    public FieldFrame? FieldFrame
+    {
+        get => _fieldFrame;
+        private set => this.RaiseAndSetIfChanged(ref _fieldFrame, value);
+    }
+
+    private int _layerIndex;
+    public int LayerIndex
+    {
+        get => _layerIndex;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, Math.Max(0, _lastTimeLayers.Count - 1));
+            if (clamped == _layerIndex)
+                return;
+            this.RaiseAndSetIfChanged(ref _layerIndex, clamped);
+            RebuildFieldFrame();
+        }
+    }
+
+    private int _maxLayerIndex;
+    public int MaxLayerIndex
+    {
+        get => _maxLayerIndex;
+        private set => this.RaiseAndSetIfChanged(ref _maxLayerIndex, value);
+    }
+
+    private int _subdivision = 4;
+    /// <summary>Количество разбиений каждого КЭ при построении визуализационной сетки.</summary>
+    public int Subdivision
+    {
+        get => _subdivision;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 16);
+            if (clamped == _subdivision)
+                return;
+            this.RaiseAndSetIfChanged(ref _subdivision, clamped);
+            RebuildFieldFrame();
+        }
+    }
+
+    private bool _showMesh = true;
+    public bool ShowMesh
+    {
+        get => _showMesh;
+        set => this.RaiseAndSetIfChanged(ref _showMesh, value);
+    }
+
+    private bool _showContours;
+    public bool ShowContours
+    {
+        get => _showContours;
+        set => this.RaiseAndSetIfChanged(ref _showContours, value);
+    }
+
+    private string _layerStatus = "Нет данных для визуализации. Сначала выполните расчет.";
+    public string LayerStatus
+    {
+        get => _layerStatus;
+        set => this.RaiseAndSetIfChanged(ref _layerStatus, value);
+    }
+
     public ReactiveCommand<Unit, Unit> NewProjectCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> LoadProjectCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> SaveProjectCommand { get; private set; } = null!;
@@ -290,12 +357,16 @@ public class MainWindowViewModel : ViewModelBase
     public ReactiveCommand<Unit, Unit> ResetResultsCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ExportToCsvCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ExportToPngCommand { get; private set; } = null!;
+    public ReactiveCommand<Unit, Unit> ExportFieldPngCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ClearLogCommand { get; private set; } = null!;
+    public ReactiveCommand<Unit, Unit> PrevLayerCommand { get; private set; } = null!;
+    public ReactiveCommand<Unit, Unit> NextLayerCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> PickMeshFileCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ResetWorkspaceCommand { get; private set; } = null!;
 
     public Interaction<Unit, string?> PickMeshFileInteraction { get; } = new();
     public Interaction<Unit, Unit> ResetWorkspaceInteraction { get; } = new();
+    public Interaction<string, Unit> ExportFieldPngInteraction { get; } = new();
 
     public MainWindowViewModel()
     {
@@ -336,7 +407,10 @@ public class MainWindowViewModel : ViewModelBase
         ValidateMeshCommand = ReactiveCommand.Create(ValidateMesh);
         LoadMeshTemplateCommand = ReactiveCommand.Create(LoadMeshTemplate);
         ExportToPngCommand = ReactiveCommand.Create(ExportToPng);
+        ExportFieldPngCommand = ReactiveCommand.CreateFromTask(ExportFieldPngAsync);
         ClearLogCommand = ReactiveCommand.Create(() => { ExecutionLog = string.Empty; });
+        PrevLayerCommand = ReactiveCommand.Create(() => { LayerIndex--; });
+        NextLayerCommand = ReactiveCommand.Create(() => { LayerIndex++; });
     }
 
     private async Task PickMeshFileAsync(CancellationToken token)
@@ -996,91 +1070,82 @@ public class MainWindowViewModel : ViewModelBase
         return sb.ToString();
     }
 
-    public bool TryGetResultVisualizationSnapshot(
-        int requestedLayerIndex,
-        int requestedVertexIndex,
-        out ResultVisualizationSnapshot snapshot,
-        out string message)
+    private void BumpResultRevision()
+    {
+        MaxLayerIndex = Math.Max(0, _lastTimeLayers.Count - 1);
+        _layerIndex = 0;
+        this.RaisePropertyChanged(nameof(LayerIndex));
+        RebuildFieldFrame();
+    }
+
+    /// <summary>
+    /// Перестраивает <see cref="FieldFrame"/> для текущего слоя:
+    /// дробит КЭ-сетку через <see cref="FiniteElementVisualizationMeshBuilder2D"/>
+    /// и собирает оверлей рёбер сетки и границ.
+    /// </summary>
+    private void RebuildFieldFrame()
     {
         if (_lastTimeLayers.Count == 0)
         {
-            snapshot = default;
-            message = "Нет данных для визуализации. Сначала выполните расчет.";
-            return false;
+            FieldFrame = null;
+            LayerStatus = "Нет данных для визуализации. Сначала выполните расчет.";
+            return;
         }
 
-        var layerIndex = Math.Clamp(requestedLayerIndex, 0, _lastTimeLayers.Count - 1);
-        var layer = _lastTimeLayers[layerIndex];
+        var index = _layerIndex;
+        var layer = _lastTimeLayers[index];
         var solution = layer.Solution;
         var mesh = solution.Mesh;
 
-        if (mesh.VertexCount == 0)
+        // Builder из Splines/ дискременирует треугольники, поэтому пока заглушка.
+        if (mesh.FiniteElements.Any(e => e.Geometry.Vertices.Length == 3))
         {
-            snapshot = default;
-            message = "Сетка пуста, отрисовать нечего.";
-            return false;
+            FieldFrame = null;
+            LayerStatus = "Треугольные сетки пока не поддерживаются визуализатором. "
+                        + "Используйте четырёхугольную сетку.";
+            return;
         }
 
-        var vertexIndex = Math.Clamp(requestedVertexIndex, 0, mesh.VertexCount - 1);
-
-        var x = new double[mesh.VertexCount];
-        var y = new double[mesh.VertexCount];
-        var values = new double[mesh.VertexCount];
-        double minValue = double.PositiveInfinity;
-        double maxValue = double.NegativeInfinity;
-
-        for (int i = 0; i < mesh.VertexCount; i++)
+        try
         {
-            var p = mesh[i];
-            var u = solution.Evaluate(p);
-            x[i] = p.X;
-            y[i] = p.Y;
-            values[i] = u;
-            if (u < minValue)
-                minValue = u;
-            if (u > maxValue)
-                maxValue = u;
+            var builder = new FiniteElementVisualizationMeshBuilder2D();
+            var field = builder.BuildMesh(mesh, solution.Coefficients, _subdivision);
+
+            double min = double.PositiveInfinity;
+            double max = double.NegativeInfinity;
+            foreach (var vertex in field.Vertices)
+            {
+                if (vertex.Value < min) min = vertex.Value;
+                if (vertex.Value > max) max = vertex.Value;
+            }
+            var elementEdges = new List<(Vector2D, Vector2D)>();
+            var seenEdges = new HashSet<Edge>();
+            foreach (var element in mesh.FiniteElements)
+            {
+                foreach (var edge in element.Geometry.Edges)
+                {
+                    if (!seenEdges.Add(edge.Sorted()))
+                        continue;
+                    elementEdges.Add((mesh[edge.I], mesh[edge.J]));
+                }
+            }
+
+            var boundaries = new List<(Vector2D, Vector2D, int)>();
+            foreach (var boundary in mesh.BoundaryElements)
+            {
+                var vertices = boundary.Geometry.Vertices;
+                boundaries.Add((mesh[vertices[0]], mesh[vertices[^1]], boundary.BoundaryIndex));
+            }
+
+            FieldFrame = new FieldFrame(field, elementEdges, boundaries, min, max, index, layer.Time);
+            LayerStatus = $"Слой {index + 1}/{_lastTimeLayers.Count}, "
+                        + $"t={layer.Time.ToString(CultureInfo.InvariantCulture)}";
         }
-
-        var times = _lastTimeLayers.Select(l => l.Time).ToArray();
-        var selectedVertexPoint = mesh[vertexIndex];
-        var selectedVertexSeries = new double[_lastTimeLayers.Count];
-        for (int i = 0; i < _lastTimeLayers.Count; i++)
-            selectedVertexSeries[i] = _lastTimeLayers[i].Solution.Evaluate(selectedVertexPoint);
-
-        var elements = mesh.FiniteElements
-            .Select(e => e.Geometry.Vertices.ToArray())
-            .ToArray();
-        var boundaries = mesh.BoundaryElements
-            .Select(b => b.Vertices.ToArray())
-            .ToArray();
-        var boundaryIndices = mesh.BoundaryElements
-            .Select(b => b.BoundaryIndex)
-            .ToArray();
-
-        snapshot = new ResultVisualizationSnapshot(
-            LayerIndex: layerIndex,
-            LayerTime: layer.Time,
-            LayerTimes: times,
-            X: x,
-            Y: y,
-            Values: values,
-            MinValue: minValue,
-            MaxValue: maxValue,
-            Elements: elements,
-            Boundaries: boundaries,
-            BoundaryIndices: boundaryIndices,
-            SelectedVertexIndex: vertexIndex,
-            SelectedVertexSeries: selectedVertexSeries
-        );
-
-        message = $"Слой {layerIndex + 1}/{_lastTimeLayers.Count}, t={layer.Time.ToString(CultureInfo.InvariantCulture)}";
-        return true;
-    }
-
-    private void BumpResultRevision()
-    {
-        ResultRevision++;
+        catch (Exception ex)
+        {
+            FieldFrame = null;
+            LayerStatus = $"Ошибка построения визуализации: {ex.Message}";
+        }
     }
 
     private void AppendLog(string message)
@@ -1298,6 +1363,31 @@ public class MainWindowViewModel : ViewModelBase
         }
     }
 
+    private async Task ExportFieldPngAsync()
+    {
+        if (FieldFrame is null)
+        {
+            StatusMessage = "Нет данных для экспорта PNG. Сначала выполните расчет.";
+            AppendLog(StatusMessage);
+            return;
+        }
+
+        try
+        {
+            var path = Path.Combine(
+                Environment.CurrentDirectory,
+                $"field-{DateTime.Now:yyyyMMdd-HHmmss}.png");
+            await ExportFieldPngInteraction.Handle(path);
+            StatusMessage = $"Картинка поля сохранена: {path}";
+            AppendLog(StatusMessage);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Ошибка экспорта PNG: {ex.Message}";
+            AppendLog(StatusMessage);
+        }
+    }
+
     private async Task RunCalculationWorkflowAsync(CancellationToken reactiveToken)
     {
         _calculationCts = CancellationTokenSource.CreateLinkedTokenSource(reactiveToken);
@@ -1485,22 +1575,6 @@ public class MainWindowViewModel : ViewModelBase
         string TimeScheme,
         double[] TimePoints,
         string CustomMeshText
-    );
-
-    public readonly record struct ResultVisualizationSnapshot(
-        int LayerIndex,
-        double LayerTime,
-        double[] LayerTimes,
-        double[] X,
-        double[] Y,
-        double[] Values,
-        double MinValue,
-        double MaxValue,
-        int[][] Elements,
-        int[][] Boundaries,
-        int[] BoundaryIndices,
-        int SelectedVertexIndex,
-        double[] SelectedVertexSeries
     );
 
     private readonly record struct CalculationResult(

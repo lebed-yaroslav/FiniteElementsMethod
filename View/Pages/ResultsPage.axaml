@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:viewmodels="using:App.ViewModels"
+             xmlns:viz="using:App.Visualization"
              x:Class="App.Pages.ResultsPage"
              x:DataType="viewmodels:MainWindowViewModel">
 
@@ -12,6 +13,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Content="Экспорт CSV" Command="{Binding ExportToCsvCommand}"/>
                         <Button Content="Экспорт сводки" Command="{Binding ExportToPngCommand}"/>
+                        <Button Content="Сохранить PNG" Command="{Binding ExportFieldPngCommand}"/>
                     </StackPanel>
 
                     <TextBlock Text="Визуализация поля решения" FontWeight="Bold"/>
@@ -24,40 +26,51 @@
                                 Grid.Row="0"
                                 Grid.Column="1"
                                 Minimum="0"
-                                Maximum="0"
-                                Value="0"
+                                Maximum="{Binding MaxLayerIndex}"
+                                Value="{Binding LayerIndex}"
                                 TickFrequency="1"
                                 IsSnapToTickEnabled="True"/>
-                        <Button Grid.Row="0" Grid.Column="2" Width="34" Content="◀" Click="OnPrevLayerClick"/>
-                        <Button Grid.Row="0" Grid.Column="3" Width="34" Content="▶" Click="OnNextLayerClick"/>
+                        <Button Grid.Row="0" Grid.Column="2" Width="34" Content="◀" Command="{Binding PrevLayerCommand}"/>
+                        <Button Grid.Row="0" Grid.Column="3" Width="34" Content="▶" Command="{Binding NextLayerCommand}"/>
                         <TextBlock x:Name="LayerStatusText"
                                    Grid.Row="1"
                                    Grid.Column="0"
                                    Grid.ColumnSpan="4"
-                                   Text="Нет данных"/>
+                                   Text="{Binding LayerStatus}"/>
                     </Grid>
 
-                    <Grid ColumnDefinitions="Auto,Auto,*"
-                          ColumnSpacing="8">
-                        <TextBlock Grid.Column="0" Text="Выбранная вершина:" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="SelectedVertexText"
-                                   Grid.Column="1"
+                    <StackPanel Orientation="Horizontal" Spacing="14">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Дробление КЭ" VerticalAlignment="Center"/>
+                            <NumericUpDown Width="120"
+                                           Minimum="1"
+                                           Maximum="16"
+                                           Increment="1"
+                                           Value="{Binding Subdivision}"/>
+                        </StackPanel>
+                        <CheckBox Content="Сетка" IsChecked="{Binding ShowMesh}"/>
+                        <CheckBox Content="Изолинии" IsChecked="{Binding ShowContours}"/>
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" Text="Точка:" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1"
                                    VerticalAlignment="Center"
-                                   Text="—"/>
+                                   Text="{Binding #FieldControl.SelectedInfo}"/>
                     </Grid>
 
-                    <TextBlock Text="Нажмите на вершину, чтобы увидеть её номер и значение."
-                               TextWrapping="Wrap"/>
+                    <TextBlock Text="Колесо мыши — масштаб, перетаскивание — сдвиг, двойной клик — сброс вида, одиночный клик — значение в точке."
+                               TextWrapping="Wrap"
+                               Foreground="Gray"/>
 
                     <TextBlock Text="Пространственная сетка и поле u(x,y)" FontWeight="Bold"/>
-                    <Border BorderThickness="1" CornerRadius="1">
-                        <Image x:Name="SpatialImage"
-                               Width="780"
-                               Height="520"
-                               Stretch="None"
-                               HorizontalAlignment="Left"
-                               VerticalAlignment="Top"
-                               PointerPressed="OnSpatialImagePointerPressed"/>
+                    <Border BorderThickness="1" CornerRadius="1" BorderBrush="Gray">
+                        <viz:FieldView x:Name="FieldControl"
+                                       Height="520"
+                                       HorizontalAlignment="Stretch"
+                                       Frame="{Binding FieldFrame}"
+                                       ShowMesh="{Binding ShowMesh}"
+                                       ShowContours="{Binding ShowContours}"/>
                     </Border>
 
                     <TextBlock Text="Сводка расчета" FontWeight="Bold"/>
