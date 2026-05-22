@@ -7,6 +7,7 @@
     <File Path="Directory.Build.props" />
     <File Path="GlobalUsings.cs" />
   </Folder>
+  <Project Path="Benchmark/Benchmark.csproj" Id="49112e15-01b4-43d6-b564-797c01331b05" />
   <Project Path="Model/Model.csproj" />
   <Project Path="Telma/Telma.csproj" />
   <Project Path="UnitTests/UnitTests.csproj" />
