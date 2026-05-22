@@ -6,6 +6,7 @@ using System.Reactive.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Transactions;
 using Model.Core.CoordinateSystem;
 using Model.Core.Matrix;
 using Model.Core.Solver;
@@ -18,7 +19,8 @@ using Model.Fem.Splines;
 using ReactiveUI;
 using Telma;
 using App.Visualization;
-
+using static System.Collections.Specialized.BitVector32;
+using static App.ViewModels.MainWindowViewModel;
 namespace App.ViewModels;
 
 public class MainWindowViewModel : ViewModelBase
@@ -181,6 +183,13 @@ public class MainWindowViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _timeStart, value);
     }
 
+    private string _timeEnd = "1";
+    public string TimeEnd
+    {
+        get => _timeEnd;
+        set => this.RaiseAndSetIfChanged(ref _timeEnd, value);
+    }
+
     private string _timeStep = "0.1";
     public string TimeStep
     {
@@ -195,12 +204,58 @@ public class MainWindowViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _timeLayerCount, value);
     }
 
+    //do not forget to delete this 
     private string _timePointsText = "0.0 0.25 0.5 0.75 1.0";
     public string TimePointsText
     {
         get => _timePointsText;
         set => this.RaiseAndSetIfChanged(ref _timePointsText, value);
     }
+
+    private bool _isUniformGridMode = true; // по умолчанию равномерная
+    public bool IsUniformGridMode
+    {
+        get => _isUniformGridMode;
+        set => this.RaiseAndSetIfChanged(ref _isUniformGridMode, value);
+    }
+
+    public bool IsNonUniformGridMode
+    {
+        get => !IsUniformGridMode;
+        set => IsUniformGridMode = !value;
+    }
+
+    public class TimeSection : ReactiveObject
+    {
+        private string _timeStart = "0";
+        public string TimeStart
+        {
+            get => _timeStart;
+            set => this.RaiseAndSetIfChanged(ref _timeStart, value);
+        }
+
+        private string _timeEnd = "1.75";
+        public string TimeEnd
+        {
+            get => _timeEnd;
+            set => this.RaiseAndSetIfChanged(ref _timeEnd, value);
+        }
+
+        private string _timeStep = "0.5";
+        public string TimeStep
+        {
+            get => _timeStep;
+            set => this.RaiseAndSetIfChanged(ref _timeStep, value);
+        }
+
+        private string _timeLayerCount = "4";
+        public string TimeLayerCount
+        {
+            get => _timeLayerCount;
+            set => this.RaiseAndSetIfChanged(ref _timeLayerCount, value);
+        }
+    }
+
 
     private string _experimentsRootPath = Path.Combine(Environment.CurrentDirectory, "experiments");
     public string ExperimentsRootPath
@@ -337,6 +392,9 @@ public class MainWindowViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _layerStatus, value);
     }
 
+    public ObservableCollection<TimeSection> TimeSections { get; } = new();
+    public ReactiveCommand<Unit, Unit> AddNewTimeSection_Button { get; private set; } = null!; // add new time section
+
     public ReactiveCommand<Unit, Unit> NewProjectCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> LoadProjectCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> SaveProjectCommand { get; private set; } = null!;
@@ -396,6 +454,7 @@ public class MainWindowViewModel : ViewModelBase
         ExportToPngCommand = ReactiveCommand.Create(() => { StatusMessage = "Экспорт PNG пока не реализован"; });
         PickMeshFileCommand = ReactiveCommand.CreateFromTask(PickMeshFileAsync);
         ResetWorkspaceCommand = ReactiveCommand.CreateFromTask(ResetWorkspaceAsync);
+        AddNewTimeSection_Button = ReactiveCommand.Create(() => TimeSections.Add(new TimeSection()));
         ApplyImplementedHandlers();
         AppendLog("Готово к работе.");
     }
@@ -639,8 +698,9 @@ public class MainWindowViewModel : ViewModelBase
         var sigma = ParseDouble(SelectedSigmaCoefficient, nameof(SelectedSigmaCoefficient));
         var solverMethod = NormalizeSolverMethod(SelectedSolverMethod);
         var timeScheme = NormalizeTimeScheme(SelectedTimeScheme);
-        var timeStep = ParseDouble(TimeStep, nameof(TimeStep)); //
-        var timeLayerCount = ParseInt(TimeLayerCount, nameof(TimeLayerCount)); //
+        var timeStep = ParseDouble(TimeStep, nameof(TimeStep));
+        var timeLayerCount = ParseInt(TimeLayerCount, nameof(TimeLayerCount));
+        var timeStart = ParseDouble(TimeStart, nameof(TimeStart));
         EnsureCustomMeshIsValid();
         if (!ElementFactoryMap.ContainsKey(SelectedElementType))
             throw new ArgumentException($"Неизвестный тип элемента: {SelectedElementType}");
@@ -651,38 +711,65 @@ public class MainWindowViewModel : ViewModelBase
         if (ValidationSummary.Contains("внутренних", StringComparison.OrdinalIgnoreCase))
             AppendLog("Предупреждение: сетка без внутренних DOF.");
 
-        double[] timePoints = BuildTimePoints(TimePointsText);
-        double timeStart = timePoints[0];
+        double[] timePoints;
+        if (_isUniformGridMode)
+        {
+            
+            timePoints = BuildUniformTimeGrid(timeStart, timeStep, timeLayerCount);
+        }
+        else
+        {
+            var timeEnd = ParseDouble(TimeEnd, nameof(TimeEnd));
+            timePoints = Build_NOT_UniformTimeGrid(TimeSections);
+        }
 
         return new CalculationRequest(
             tolerance,
             diffusion, xi, sigma,
             SelectedSourceFunction, SelectedBoundaryFunction,
             SelectedElementType, solverMethod,
-            timeStart, timeStep, timeLayerCount, timeScheme, timePoints, MeshText
+            timePoints[0], timeStep, timeLayerCount, timeScheme, timePoints, MeshText
         );
     }
 
-    private static double[] BuildTimePoints(string InputTimeMesh)
+    private static double[] Build_NOT_UniformTimeGrid(ObservableCollection<TimeSection> timeSections)
     {
-        var TimeLays = InputTimeMesh.Split(new[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-        int timeLayerCount = TimeLays.Length;
 
-        if (timeLayerCount < 2)
-            throw new ArgumentException("Количество временных слоев должно быть не меньше 2");
-
-        var timePoints = new double[timeLayerCount];
-        
-        for (int i = 0; i < timeLayerCount; i++)
+        var timePoints = new List<double>();
+        int currPosition = 0;
+        foreach (var TSection in timeSections)
         {
-            if (!double.TryParse(TimeLays[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+            double end = ParseDouble(TSection.TimeEnd, nameof(TSection.TimeEnd));
+            double start = ParseDouble(TSection.TimeStart, nameof(TSection.TimeStart));
+            double step = ParseDouble(TSection.TimeStep, nameof(TSection.TimeStep));
+            int count = ParseInt(TSection.TimeLayerCount, nameof(TSection.TimeLayerCount)) - 1;
+            double StartStep = (end - start) * Math.Abs(step - 1) / Math.Abs(Math.Pow(step, count) - 1);
+
+            //var timePoints = new double[count + 1];
+            timePoints.Add(start);
+            double sum = 0;
+            currPosition++;
+            for (int i = currPosition; i < count + currPosition; i++)
             {
-                throw new ArgumentException("в схеме по времени необходимо ввести только числа");
+                //timePoints[i] = timePoints[i - 1] + StartStep * Math.Pow(step, i - 1);
+                sum += Math.Pow(step, i - currPosition);
+                double nextTime = start + StartStep * sum;
+                timePoints.Add(nextTime);
             }
-            timePoints[i] = value;
+            currPosition += count;
         }
 
-        return timePoints;
+        return timePoints.ToArray();
+    }
+
+
+    private static double[] BuildUniformTimeGrid(double start, double step, int count)
+    {
+        var points = new double[count];
+        points[0] = start;
+        for (int i = 1; i < count; i++)
+            points[i] = points[i - 1] + step;
+        return points;
     }
     private static CalculationResult SolveParabolicProblem(CalculationRequest request, CancellationToken token)
     {
