@@ -385,6 +385,27 @@ public class MainWindowViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _showContours, value);
     }
 
+    private bool _useHermiteSmoothing;
+    
+    public bool UseHermiteSmoothing
+    {
+        get => _useHermiteSmoothing;
+        set
+        {
+            if (_useHermiteSmoothing == value)
+                return;
+            this.RaiseAndSetIfChanged(ref _useHermiteSmoothing, value);
+            this.RaisePropertyChanged(nameof(UseFiniteElementField));
+            RebuildFieldFrame();
+        }
+    }
+
+    public bool UseFiniteElementField
+    {
+        get => !UseHermiteSmoothing;
+        set => UseHermiteSmoothing = !value;
+    }
+
     private string _layerStatus = "Нет данных для визуализации. Сначала выполните расчет.";
     public string LayerStatus
     {
@@ -1204,19 +1225,11 @@ public class MainWindowViewModel : ViewModelBase
         var solution = layer.Solution;
         var mesh = solution.Mesh;
 
-        // Builder из Splines/ дискременирует треугольники, поэтому пока заглушка.
-        if (mesh.FiniteElements.Any(e => e.Geometry.Vertices.Length == 3))
-        {
-            FieldFrame = null;
-            LayerStatus = "Треугольные сетки пока не поддерживаются визуализатором. "
-                        + "Используйте четырёхугольную сетку.";
-            return;
-        }
-
         try
         {
-            var builder = new FiniteElementVisualizationMeshBuilder2D();
-            var field = builder.BuildMesh(mesh, solution.Coefficients, _subdivision);
+            var field = _useHermiteSmoothing
+                ? new HermiteSmoothingBuilder2D().BuildMesh(mesh, solution.Coefficients, _subdivision)
+                : new FiniteElementVisualizationMeshBuilder2D().BuildMesh(mesh, solution.Coefficients, _subdivision);
 
             double min = double.PositiveInfinity;
             double max = double.NegativeInfinity;

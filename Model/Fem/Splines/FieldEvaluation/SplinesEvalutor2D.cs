@@ -1,4 +1,3 @@
-using System.Xml.Linq;
 using Model.Fem.Elements;
 using Telma;
 
@@ -70,6 +69,127 @@ public sealed class FiniteElementFieldEvaluator2D
             value += q * ψ;
         }
         return value;
+    }
+
+    /// <summary>
+    /// Вычисляет градиент сплайн-функции в локальной точке (ξ, η) внутри элемента.
+    /// </summary>
+    /// <param name="ξ">Локальная координата ξ в пределах элемента.</param>
+    /// <param name="η">Локальная координата η в пределах элемента.</param>
+    /// <param name="solution">Вектор коэффициентов решения, используемый для вычисления значений сплайна.</param>
+    /// <param name="element">Конечный элемент, в котором производится вычисление градиента сплайна.</param>
+    /// <returns>Градиент сплайн-функции в физических координатах.</returns>
+    public Vector2D EvaluateGradient(double ξ, double η, ReadOnlySpan<double> solution, IFiniteElement<Vector2D> element)
+    {
+        if (element is null)
+        {
+            throw new ArgumentNullException(nameof(element));
+        }
+
+        ValidateLocalPoint(ξ, η, element);
+
+        var localPoint = new Vector2D(ξ, η);
+        var basis = element.BasisSet.Basis;
+        var dof = element.DOF.Dof;
+
+        if (basis.Length != dof.Length)
+        {
+            throw new InvalidOperationException($"Количество базисных функций ({basis.Length}) не совпадает с количеством степеней свободы ({dof.Length}).");
+        }
+
+        Vector2D localGradient = Vector2D.Zero;
+
+        for (int localDof = 0; localDof < dof.Length; localDof++)
+        {
+            int globalDof = dof[localDof];
+
+            if (globalDof >= solution.Length || globalDof < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(solution), $"Глобальный индекс степени свободы ({globalDof}) выходит за пределы массива решения (длина {solution.Length}).");
+            }
+
+            double q = solution[globalDof];
+
+            // производные базисной функции по локлаьным координатам
+            // basisDerivative.X = dψ/dξ
+            // basisDerivative.Y = dψ/dη
+            Vector2D basisDerivative = basis[localDof].Derivatives(localPoint);
+
+            localGradient += q * basisDerivative;
+        }
+
+        // localGradient.X = du/dξ
+        // localGradient.Y = du/dη
+        double uξ = localGradient.X;
+        double uη = localGradient.Y;
+
+        var inverseJacoby = element.Geometry.MasterElementCoordinateSystem.InverseJacoby();
+
+        // производные локлаьных координат по физическим:
+        // ξx = dξ/dx, ξy = dξ/dy
+        // ηx = dη/dx, ηy = dη/dy
+        double ξx = inverseJacoby[0, 0, localPoint];
+        double ξy = inverseJacoby[0, 1, localPoint];
+        double ηx = inverseJacoby[1, 0, localPoint];
+        double ηy = inverseJacoby[1, 1, localPoint];
+
+        double ux = uξ * ξx + uη * ηx;
+        double uy = uξ * ξy + uη * ηy;
+
+        return new Vector2D(ux, uy);
+    }
+
+    /// <summary>
+    /// Вычисляет смешанную производную исходного КЭ-решения
+    /// по локальным координатам элемента: uξη = d^2(u)/dξdη.
+    /// </summary>
+    /// <remarks>
+    /// Этот метод нужен для построения эрмитова сглажевания :).
+    /// </remarks>
+    public double EvaluateLocalMixedDerivative(double ξ, double η, ReadOnlySpan<double> solution, IFiniteElement<Vector2D> element)
+    {
+        if (element is null)
+        {
+            throw new ArgumentNullException(nameof(element));
+        }
+
+        ValidateLocalPoint(ξ, η, element);
+
+        if (element.Geometry.Vertices.Length != 4)
+        {
+            throw new NotSupportedException("Вычисление uξη сейчас поддерживается только для четырехугольных элементов.");
+        }
+
+        const double h = 1e-5;
+
+        bool canUseCentralDifference =
+            ξ - h >= 0.0 &&
+            ξ + h <= 1.0 &&
+            η - h >= 0.0 &&
+            η + h <= 1.0;
+
+        if (canUseCentralDifference)
+        {
+            double uPlusPlus = Evaluate(ξ + h, η + h, solution, element);
+            double uPlusMinus = Evaluate(ξ + h, η - h, solution, element);
+            double uMinusPlus = Evaluate(ξ - h, η + h, solution, element);
+            double uMinusMinus = Evaluate(ξ - h, η - h, solution, element);
+
+            return (uPlusPlus - uPlusMinus - uMinusPlus + uMinusMinus) / (4.0 * h * h);
+        }
+
+        double ξDirection = ξ <= h ? 1.0 : -1.0;
+        double ηDirection = η <= h ? 1.0 : -1.0;
+
+        double ξShifted = ξ + ξDirection * h;
+        double ηShifted = η + ηDirection * h;
+
+        double u11 = Evaluate(ξShifted, ηShifted, solution, element);
+        double u10 = Evaluate(ξShifted, η, solution, element);
+        double u01 = Evaluate(ξ, ηShifted, solution, element);
+        double u00 = Evaluate(ξ, η, solution, element);
+
+        return (u11 - u10 - u01 + u00) / (ξDirection * ηDirection * h * h);
     }
 
     /// <summary>

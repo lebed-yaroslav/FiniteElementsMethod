@@ -52,6 +52,16 @@
                         <CheckBox Content="Изолинии" IsChecked="{Binding ShowContours}"/>
                     </StackPanel>
 
+                    <StackPanel Orientation="Horizontal" Spacing="14">
+                        <TextBlock Text="Метод отрисовки" VerticalAlignment="Center"/>
+                        <RadioButton Content="Базис КЭ"
+                                     GroupName="RenderMethod"
+                                     IsChecked="{Binding UseFiniteElementField}"/>
+                        <RadioButton Content="Эрмитово сглаживание"
+                                     GroupName="RenderMethod"
+                                     IsChecked="{Binding UseHermiteSmoothing}"/>
+                    </StackPanel>
+
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                         <TextBlock Grid.Column="0" Text="Точка:" VerticalAlignment="Center"/>
                         <TextBlock Grid.Column="1"
