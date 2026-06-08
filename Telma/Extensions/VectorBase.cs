@@ -23,6 +23,7 @@ public interface IVectorBase<TSelf> :
     static abstract TSelf[] Axes { get; }
 
     static abstract TSelf FromSpan(ReadOnlySpan<double> span);
+    static abstract TSelf FromValue(double value);
 
     double Norm { get; }
     double NormSqr { get; }

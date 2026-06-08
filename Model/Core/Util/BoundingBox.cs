@@ -12,8 +12,8 @@ namespace Model.Core.Util;
 public struct BoundingBox<TSpace>
     where TSpace : IVectorBase<TSpace>
 {
-    public TSpace Min { get; private set; }
-    public TSpace Max { get; private set; }
+    public TSpace Min { get; private set; } = TSpace.FromValue(double.MaxValue);
+    public TSpace Max { get; private set; } = TSpace.FromValue(double.MinValue);
 
     public BoundingBox(TSpace min, TSpace max)
     {

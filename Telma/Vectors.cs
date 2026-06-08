@@ -46,6 +46,8 @@ public readonly struct Vector1D(double x) : IVectorBase<Vector1D>
         Debug.Assert(span.Length == Dimensions);
         return span[0];
     }
+
+    public static Vector1D FromValue(double value) => value;
     #endregion
 
     #region Static operators
@@ -118,6 +120,8 @@ public readonly struct Vector2D(double x, double y) : IVectorBase<Vector2D>
         Debug.Assert(span.Length == Dimensions);
         return new(span[0], span[1]);
     }
+
+    public static Vector2D FromValue(double value) => new(value, value);
     #endregion
 
     #region Parsing
@@ -232,6 +236,8 @@ public readonly struct Vector3D(double x, double y, double z) : IVectorBase<Vect
         Debug.Assert(span.Length == Dimensions);
         return new(span[0], span[1], span[2]);
     }
+
+    public static Vector3D FromValue(double value) => new(value, value, value);
     #endregion
 
     #region Parsing
