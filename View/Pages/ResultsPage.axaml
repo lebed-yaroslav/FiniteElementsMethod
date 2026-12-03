@@ -49,7 +49,21 @@
                                            Value="{Binding Subdivision}"/>
                         </StackPanel>
                         <CheckBox Content="Сетка" IsChecked="{Binding ShowMesh}"/>
-                        <CheckBox Content="Изолинии" IsChecked="{Binding ShowContours}"/>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <CheckBox Content="Изолинии"
+                                      IsChecked="{Binding ShowContours}"
+                                      VerticalAlignment="Center"/>
+
+                            <NumericUpDown Width="120"
+                                           Minimum="0"
+                                           Maximum="100"
+                                           Increment="1"
+                                           Value="{Binding ContourCount,
+                                                   Mode=TwoWay,
+                                                   UpdateSourceTrigger=PropertyChanged}"
+                                           VerticalAlignment="Center"/>
+                        </StackPanel>
+
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" Spacing="14">
@@ -76,11 +90,12 @@
                     <TextBlock Text="Пространственная сетка и поле u(x,y)" FontWeight="Bold"/>
                     <Border BorderThickness="1" CornerRadius="1" BorderBrush="Gray">
                         <viz:FieldView x:Name="FieldControl"
-                                       Height="520"
-                                       HorizontalAlignment="Stretch"
-                                       Frame="{Binding FieldFrame}"
-                                       ShowMesh="{Binding ShowMesh}"
-                                       ShowContours="{Binding ShowContours}"/>
+                               Height="520"
+                               HorizontalAlignment="Stretch"
+                               Frame="{Binding FieldFrame}"
+                               ShowMesh="{Binding ShowMesh}"
+                               ShowContours="{Binding ShowContours}"
+                               ContourCount="{Binding ContourCount}"/>
                     </Border>
 
                     <TextBlock Text="Сводка расчета" FontWeight="Bold"/>

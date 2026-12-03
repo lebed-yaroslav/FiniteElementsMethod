@@ -22,7 +22,7 @@ public static class ContourLabelPlacer
     /// <summary>
     /// Экранное представление одной контурной полилинии.
     /// </summary>
-    private sealed record ScreenPolylineData(
+    internal sealed record ScreenPolylineData(
         int Id,
         double Level,
         IReadOnlyList<Point> Points,
@@ -84,14 +84,27 @@ public static class ContourLabelPlacer
 
             double textWidth = formattedText.Width;
             double textHeight = formattedText.Height;
+            double gapLength = textWidth + 2.0 * horizontalPadding;
 
-            double sampleRadius = Math.Clamp(polyline.TotalLength * 0.03,  8.0, 24.0);
+            if (polyline.TotalLength < gapLength + 2.0 * horizontalPadding)
+            {
+                continue;
+            }
+            double sampleRadius = Math.Clamp(polyline.TotalLength * 0.03, 8.0, 24.0);
 
             LabelCandidate? bestCandidate = null;
 
             foreach (double fraction in candidateFractions)
             {
                 double distanceOnPolyline = polyline.TotalLength * fraction;
+
+                // На незамкнутой линии оставляем видимые участки с обеих сторон
+                double minimumDistance = gapLength * 0.5 + horizontalPadding;
+                if (!polyline.IsClosed && 
+                    (distanceOnPolyline < minimumDistance || polyline.TotalLength - distanceOnPolyline < minimumDistance))
+                {
+                    continue;
+                }
 
                 if (!TryGetPointAtDistance(polyline, distanceOnPolyline, out var position))
                 {
@@ -103,19 +116,19 @@ public static class ContourLabelPlacer
                     continue;
                 }
 
-                if (!TryGetBendAngle(polyline,distanceOnPolyline, sampleRadius, position, out var bendAngle))
+                if (!TryGetBendAngle(polyline, distanceOnPolyline, sampleRadius, position, out var bendAngle))
                 {
                     continue;
                 }
 
-                var bounds = CalculateRotatedBounds(position,textWidth, textHeight, angle);
+                var bounds = CalculateRotatedBounds(position, textWidth, textHeight, angle);
 
-                if (!IsInsideViewport( bounds,viewport, viewportMargin))
+                if (!IsInsideViewport(bounds, viewport, viewportMargin))
                 {
                     continue;
                 }
 
-                if (IntersectsAcceptedLabels(bounds,labels,labelSpacing))
+                if (IntersectsAcceptedLabels(bounds, labels, labelSpacing))
                 {
                     continue;
                 }
@@ -145,7 +158,7 @@ public static class ContourLabelPlacer
                 Level: polyline.Level,
                 Text: text,
 
-                Position: new Vector2D(bestCandidate.Position.X,  bestCandidate.Position.Y),
+                Position: new Vector2D(bestCandidate.Position.X, bestCandidate.Position.Y),
 
                 Angle: bestCandidate.Angle,
                 Bounds: bestCandidate.Bounds,
@@ -153,16 +166,16 @@ public static class ContourLabelPlacer
                 DistanceOnPolyline: bestCandidate.DistanceOnPolyline,
                 FontSize: fontSize,
 
-                GapLength: textWidth + 2.0 * horizontalPadding));
+                GapLength: gapLength));
         }
 
-    return labels;
+        return labels;
     }
 
     /// <summary>
     /// Переводит точки полилинии в экранные координаты и вычисляет накопленную длину линии в пикселях.
     /// </summary>
-    private static ScreenPolylineData? BuildScreenPolyline(
+    internal static ScreenPolylineData? BuildScreenPolyline(
         ContourPolyline polyline,
         FieldMapper mapper)
     {

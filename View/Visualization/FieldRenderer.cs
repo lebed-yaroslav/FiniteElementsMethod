@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Model.Fem.Contours;
 using Model.Fem.Splines;
 
 namespace App.Visualization;
@@ -86,10 +87,25 @@ public static class FieldRenderer
         }
 
         if (options.ShowContours)
-            DrawContours(context, frame, mapper, options.ContourCount);
+        {
+            var labels = ContourLabelPlacer.Place(
+                frame.Contours,
+                mapper,
+                viewport,
+                Typeface.Default,
+                options.ContourCount);
+
+            DrawContours(context, frame, mapper, labels);
+
+            DrawContourLabels(
+                context,
+                labels,
+                Typeface.Default);
+        }
 
         DrawLegend(context, viewport, frame, options.ColorMap);
         DrawCaption(context, frame);
+
     }
 
     private static WriteableBitmap RasterizeField(
@@ -182,7 +198,7 @@ public static class FieldRenderer
     private static double EdgeFunction(Point a, Point b, Point p)
         => (p.X - a.X) * (b.Y - a.Y) - (p.Y - a.Y) * (b.X - a.X);
 
-    private static void DrawContours(
+    /*private static void DrawContours(
         DrawingContext context, FieldFrame frame, FieldMapper mapper, int count)
     {
         var min = frame.MinValue;
@@ -222,9 +238,128 @@ public static class FieldRenderer
                     context.DrawLine(pen, c0, c1);
             }
         }
+    }*/
+    // сделал еще один метод для отрисовки изолинии через полилинии 
+    private static void DrawContours(
+        DrawingContext context,
+        FieldFrame frame,
+        FieldMapper mapper,
+        IReadOnlyList<ContourLabel> labels)
+    {
+        if (frame.Contours.Count == 0)
+            return;
+
+        var pen = new Pen(
+            new SolidColorBrush(Color.FromArgb(200, 25, 25, 25)),
+            1.2);
+
+        var labelsByPolyline = labels.ToDictionary(label => label.PolylineId);
+
+        foreach (var contour in frame.Contours)
+        {
+            var polyline = ContourLabelPlacer.BuildScreenPolyline(contour, mapper);
+            if (polyline is null || polyline.TotalLength <= 1e-12)
+                continue;
+
+            if (!labelsByPolyline.TryGetValue(contour.Id, out var label))
+            {
+                DrawPolylineRange(context, pen, polyline, 0.0, polyline.TotalLength);
+                continue;
+            }
+
+            double gapStart = label.DistanceOnPolyline - label.GapLength * 0.5;
+            double gapEnd = label.DistanceOnPolyline + label.GapLength * 0.5;
+            double totalLength = polyline.TotalLength;
+
+            if (polyline.IsClosed && gapStart < 0.0)
+            {
+                DrawPolylineRange(context, pen, polyline, gapEnd, totalLength + gapStart);
+            }
+            else if (polyline.IsClosed && gapEnd > totalLength)
+            {
+                DrawPolylineRange(context, pen, polyline, gapEnd - totalLength, gapStart);
+            }
+            else
+            {
+                DrawPolylineRange(context, pen, polyline, 0.0, gapStart);
+                DrawPolylineRange(context, pen, polyline, gapEnd, totalLength);
+            }
+        }
     }
 
-    private static bool TryCrossing(
+    /// <summary>
+    /// Рисует участок полилинии между двумя расстояниями от ее начала.
+    /// </summary>
+    private static void DrawPolylineRange(
+        DrawingContext context,
+        Pen pen,
+        ContourLabelPlacer.ScreenPolylineData polyline,
+        double startDistance,
+        double endDistance)
+    {
+        startDistance = Math.Max(0.0, startDistance);
+        endDistance = Math.Min(polyline.TotalLength, endDistance);
+
+        if (endDistance <= startDistance)
+            return;
+
+        for (int i = 1; i < polyline.Points.Count; i++)
+        {
+            double segmentStart = polyline.CumulativeLengths[i - 1];
+            double segmentEnd = polyline.CumulativeLengths[i];
+
+            if (segmentEnd <= startDistance)
+                continue;
+            if (segmentStart >= endDistance)
+                break;
+
+            double segmentLength = segmentEnd - segmentStart;
+            if (segmentLength <= 1e-12)
+                continue;
+
+            double t0 = (Math.Max(startDistance, segmentStart) - segmentStart) / segmentLength;
+            double t1 = (Math.Min(endDistance, segmentEnd) - segmentStart) / segmentLength;
+
+            Point a = polyline.Points[i - 1];
+            Point b = polyline.Points[i];
+
+            var start = new Point(a.X + t0 * (b.X - a.X), a.Y + t0 * (b.Y - a.Y));
+            var end = new Point(a.X + t1 * (b.X - a.X), a.Y + t1 * (b.Y - a.Y));
+
+            context.DrawLine(pen, start, end);
+        }
+    }
+
+    private static void DrawContourLabels(
+        DrawingContext context,
+        IReadOnlyList<ContourLabel> labels,
+        Typeface typeface)  
+    {
+        foreach (var label in labels)
+        {
+            var text = new FormattedText(
+                label.Text,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                label.FontSize,
+                Brushes.Black);
+
+            double angleRadians = label.Angle * Math.PI / 180.0;
+
+            var center = new Point(label.Position.X, label.Position.Y);
+
+            using (context.PushTransform(Matrix.CreateTranslation(center.X, center.Y)))
+            {
+                using (context.PushTransform(Matrix.CreateRotation(angleRadians)))
+                {
+                    context.DrawText(text, new Point(-text.Width * 0.5, -text.Height * 0.5));
+                }
+            }
+        }
+    }
+
+    /*private static bool TryCrossing(
         VisualizationVertex2D p, VisualizationVertex2D q,
         double iso, FieldMapper mapper, out Point result)
     {
@@ -239,7 +374,7 @@ public static class FieldRenderer
         var t = dp / (dp - dq);
         result = mapper.Map(p.X + (q.X - p.X) * t, p.Y + (q.Y - p.Y) * t);
         return true;
-    }
+    }*/
 
     private static void DrawLegend(
         DrawingContext context, Size viewport, FieldFrame frame, ColorMapKind colorMap)

@@ -1,3 +1,4 @@
+using Model.Fem.Contours;
 using Model.Fem.Splines;
 using Telma;
 
@@ -17,6 +18,7 @@ public sealed record FieldFrame(
     VisualizationMesh2D Field,
     IReadOnlyList<(Vector2D A, Vector2D B)> ElementEdges,
     IReadOnlyList<(Vector2D A, Vector2D B, int BoundaryIndex)> Boundaries,
+    IReadOnlyList<ContourPolyline> Contours,
     double MinValue,
     double MaxValue,
     int LayerIndex,
@@ -28,7 +30,7 @@ public sealed record FieldRenderOptions
     public ColorMapKind ColorMap { get; init; } = ColorMapKind.Jet;
     public bool ShowMesh { get; init; } = true;
     public bool ShowBoundaries { get; init; } = true;
-    public bool ShowContours { get; init; }
+    public bool ShowContours { get; init; } = true;
     public int ContourCount { get; init; } = 10;
 }
 

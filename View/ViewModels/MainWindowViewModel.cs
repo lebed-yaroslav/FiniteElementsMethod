@@ -7,10 +7,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Transactions;
+using App.Visualization;
 using Model.Core.CoordinateSystem;
 using Model.Core.Matrix;
 using Model.Core.Solver;
 using Model.Core.Solver.Precondition;
+using Model.Fem.Contours;
 using Model.Fem.Elements;
 using Model.Fem.Integrator;
 using Model.Fem.Mesh;
@@ -18,7 +20,6 @@ using Model.Fem.Problem;
 using Model.Fem.Splines;
 using ReactiveUI;
 using Telma;
-using App.Visualization;
 using static System.Collections.Specialized.BitVector32;
 using static App.ViewModels.MainWindowViewModel;
 namespace App.ViewModels;
@@ -383,6 +384,23 @@ public class MainWindowViewModel : ViewModelBase
     {
         get => _showContours;
         set => this.RaiseAndSetIfChanged(ref _showContours, value);
+    }
+
+    private int _contourCount = 10;
+
+    public int ContourCount
+    {
+        get => _contourCount;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 100);
+
+            if (_contourCount == clamped)
+                return;
+
+            this.RaiseAndSetIfChanged(ref _contourCount, clamped);
+            RebuildFieldFrame();
+        }
     }
 
     private bool _useHermiteSmoothing;
@@ -1257,7 +1275,25 @@ public class MainWindowViewModel : ViewModelBase
                 boundaries.Add((mesh[vertices[0]], mesh[vertices[^1]], boundary.BoundaryIndex));
             }
 
-            FieldFrame = new FieldFrame(field, elementEdges, boundaries, min, max, index, layer.Time);
+            var contourCount = ContourCount;
+
+            var allSegments = new List<ContourSegment>();
+
+            if (max > min + 1e-12)
+            {
+                for (int i = 1; i <= contourCount; i++)
+                {
+                    var level = min + (max - min) * i / (contourCount + 1);
+
+                    var segments = ContourBuilder.Build(field, level);
+
+                    allSegments.AddRange(segments);
+                }
+            }
+
+            var contours = ContourAssembler.Assemble(allSegments);
+
+            FieldFrame = new FieldFrame(field, elementEdges, boundaries, contours, min, max, index, layer.Time);
             LayerStatus = $"Слой {index + 1}/{_lastTimeLayers.Count}, "
                         + $"t={layer.Time.ToString(CultureInfo.InvariantCulture)}";
         }
